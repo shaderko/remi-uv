@@ -59,12 +59,13 @@ struct Island {
     std::vector<Corners> uv;
     double area = 0;
 };
-std::vector<Island> sheets(const Topology &, const Options &, Profile);
-void solve_sheets(const Topology &, Profile, int threads, std::vector<Island> &);
+std::vector<Island> find_parts(const Topology &, std::vector<Id> &part_ids);
+std::vector<Island> surface_charts(const Topology &, const Options &, Profile, std::vector<Id> &part_ids);
+void solve_sheets(const Topology &, Profile, int threads, std::vector<Island> &, bool parts);
 void attach(const Topology &, Profile, std::vector<Island> &);
 std::vector<Island> flatten(const Topology &, const Groups &, int threads);
 std::vector<Corners> pack(std::vector<Island> &, const Options &);
 Stats measure(const Topology &, Atlas &, int resolution, double gap, Id limit);
 double distortion(const Mesh &, Id, const Corners &);
-bool intersecting(const std::vector<Corners> &, std::vector<Edge> &, Id limit);
+bool intersecting(const std::vector<Corners> &, std::vector<Edge> &, Id limit, double guard = 0);
 } // namespace remi_uv

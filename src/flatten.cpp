@@ -138,7 +138,7 @@ bool accept(Island &island, const Local &local, const Topology &topo, double lim
 
 // Do not split a whole panel just because a small curl folded back on
 // itself. Return entire problematic polygons to the general chart solver.
-bool trim_sheet(const Topology &topo, Profile profile, const Local &local, Island &island) {
+bool trim_sheet(const Topology &topo, Profile profile, const Local &local, Island &island, bool parts) {
     const auto &m = topo.m;
     std::unordered_set<Id> rejected;
     std::vector<Corners> coords;
@@ -159,8 +159,9 @@ bool trim_sheet(const Topology &topo, Profile profile, const Local &local, Islan
         cost.push_back(std::max(ratio, 1. / ratio) * stretch);
     }
     std::vector<Edge> pairs;
-    intersecting(coords, pairs, 4096);
-    if (pairs.size() == 4096)
+    Id limit = parts ? 50000 : 4096;
+    intersecting(coords, pairs, limit, parts ? 1.e-6 * std::sqrt(island.area) : 0.);
+    if (pairs.size() == limit)
         return false;
     for (auto [i, j] : pairs) {
         Id a = polygon(m, faces[i]), b = polygon(m, faces[j]);
@@ -177,7 +178,7 @@ bool trim_sheet(const Topology &topo, Profile profile, const Local &local, Islan
         island.uv.push_back(coords[i]);
         island.area += topo.area[f];
     }
-    return island.area >= .90 * original;
+    return island.area >= (parts ? .80 : .90) * original;
 }
 
 struct Worker {
@@ -189,7 +190,7 @@ struct Worker {
         : topo(t), g(groups), index(t.m.positions.size(), -1), member(t.m.triangles.size(), none) {}
 
     Id stamp = 0;
-    bool flatten_faces(Island &island, Position sum, bool sheet = false) {
+    bool flatten_faces(Island &island, Position sum, bool sheet = false, bool parts = false) {
         Id root = stamp++;
         for (Id t : island.faces)
             member[t] = root;
@@ -226,7 +227,7 @@ struct Worker {
         if (sheet) {
             if (norm(sum) < .999999 * island.area && !solve(local, true))
                 return false;
-            return trim_sheet(topo, g.profile, local, island);
+            return trim_sheet(topo, g.profile, local, island, parts);
         }
         // Exactly planar regions need no linear system. A projection is
         // also useful if an ill-conditioned solve folds a boundary.
@@ -636,14 +637,15 @@ void attach(const Topology &topo, Profile profile, std::vector<Island> &islands)
                   islands.end());
 }
 
-void solve_sheets(const Topology &topo, Profile profile, int threads, std::vector<Island> &parts) {
+void solve_sheets(const Topology &topo, Profile profile, int threads, std::vector<Island> &parts,
+                  bool segmented) {
     Groups g;
     g.profile = profile;
     parallel(topo, g, threads, parts.size(), [&](Worker &worker, size_t i) {
         Position sum{};
         for (Id f : parts[i].faces)
             sum = sum + topo.normals[f] * topo.area[f];
-        if (!worker.flatten_faces(parts[i], sum, true))
+        if (!worker.flatten_faces(parts[i], sum, true, segmented))
             parts[i] = {};
     });
 }

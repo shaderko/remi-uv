@@ -1,7 +1,31 @@
 #include "internal.h"
 
 namespace remi_uv {
-bool intersecting(const std::vector<Corners> &uv, std::vector<Edge> &pairs, Id limit) {
+// Two UV edges that leave one point along nearly the same ray can
+// cross after the atlas is rounded to float. Catch these narrow slits
+// before packing, ignoring genuinely shared edges.
+static bool narrow(const Corners &a, const Corners &b, double guard) {
+    int i = -1, j = -1;
+    for (int u = 0; u < 3; ++u)
+        for (int v = 0; v < 3; ++v)
+            if (a[u].x == b[v].x && a[u].y == b[v].y) {
+                if (i != -1)
+                    return false;
+                i = u;
+                j = v;
+            }
+    if (i < 0)
+        return false;
+    for (int u = 1; u <= 2; ++u)
+        for (int v = 1; v <= 2; ++v) {
+            auto x = a[(i + u) % 3] - a[i], y = b[(j + v) % 3] - b[j];
+            if (dot(x, y) > 0. && std::abs(cross(x, y)) < guard * std::max(norm(x), norm(y)))
+                return true;
+        }
+    return false;
+}
+
+bool intersecting(const std::vector<Corners> &uv, std::vector<Edge> &pairs, Id limit, double guard) {
     std::vector<Bounds> boxes(uv.size());
     for (Id i = 0; i < uv.size(); ++i)
         for (auto p : uv[i])
@@ -11,7 +35,7 @@ bool intersecting(const std::vector<Corners> &uv, std::vector<Edge> &pairs, Id l
         if (!tree.query(
                 boxes[i], [] { return 0.; },
                 [&](int j) {
-                    if (Id(j) <= i || !overlap(uv[i], uv[j]))
+                    if (Id(j) <= i || (!overlap(uv[i], uv[j]) && !(guard > 0 && narrow(uv[i], uv[j], guard))))
                         return true;
                     pairs.push_back({i, Id(j)});
                     return pairs.size() < limit;

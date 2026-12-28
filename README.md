@@ -65,29 +65,45 @@ Link `remi_uv_core` and include [remi_uv.h](include/remi_uv.h). Call
    Shorten the dividing seam and favor bends over flat areas. Fit each
    broad side as one conformal map with weak anchors to its projection.
    Send folded or overlapping polygons back to the general solver.
-2. Merge remaining face groups in deterministic rounds. Scores account for
+2. For complex, consistently oriented closed meshes of at least 4,000 triangles,
+   estimate exposed area from 32 orthographic depth views. Detect recesses by
+   smoothing positions on the mesh. Grow exposed patches by weighted geodesic
+   distance and refine joins with local graph cuts. Merge weak boundaries.
+   For elongated central regions, use the distribution of attached parts
+   to choose a cut direction. Split curved parts into panels as needed.
+3. Merge remaining face groups in deterministic rounds. Scores account for
    normal change, concavity, shared boundary length and compactness.
    The merge tree provides connected fallback cuts.
-3. Project flat regions and solve least-squares conformal maps for curved
+4. Project flat regions and solve least-squares conformal maps for curved
    patches in parallel. Split invalid or heavily distorted patches. Retry
    adjacent chart unions, shorten jagged cuts and unfold small remnants.
-4. Orient each island using its convex hull. Pack conservative vertical
+5. Orient each island using its convex hull. Pack conservative vertical
    silhouettes, reuse interior gaps and search for a common texel scale.
-5. Check the actual float32 output using bounding volume hierarchies,
+6. Check the actual float32 output using bounding volume hierarchies,
    triangle separation tests and edge-to-edge distances.
 
 The grouping design takes inspiration from [D-Charts](https://www.cs.ubc.ca/labs/imager/tr/2005/Vlad_DCharts/).
 The sparse conformal solver follows the energy in
 [Least Squares Conformal Maps for Automatic Texture Atlas Generation](https://brunolevy.github.io/papers/LSCM_SIGGRAPH_2002.pdf).
-The segmentation and packing heuristics here are specific to remi-uv.
+The preference for deep recesses and graph-cut refinement is inspired by
+[Katz and Tal's mesh decomposition work](https://gfx.cs.princeton.edu/pubs/Katz_2003_HMD/index.php).
+The visibility, grouping and packing heuristics here are specific to remi-uv.
 
-A successful whole-sheet fit reports `classification="SHEET"` from
-`unwrap`. This is a geometric heuristic. Sharp profiles (`HARD_SURFACE`,
-`LIGHTMAP`), explicit cuts and irregular topology use the general solver.
-If the patches cover less than half the triangles, the packed atlas fails
-validation, or the 95th percentile stretch exceeds 1.20, the library retries
-with regular grouping. Preserving large faces can increase local stretch.
-`validate` reports mesh characteristics without reconstructing the solver path.
+A successful whole-sheet fit reports `classification="SHEET"`. A successful
+part-based fit reports `classification="PARTS"` and includes `part_ids`, one
+integer per input triangle. Positive IDs identify connected geometric regions
+before UV subdivision. Zero marks unclassified faces, often in cavities.
+These IDs are useful for inspecting the inferred regions. Use `chart_ids`
+and `seams` for the actual UV layout. Region IDs have no semantic meaning
+and can vary with orientation and tessellation.
+
+Strict crease profiles (`HARD_SURFACE`, `LIGHTMAP`), explicit cuts and
+irregular topology use the general solver. The library retries with
+regular grouping if coverage is insufficient, the packed atlas fails
+validation or the 95th percentile stretch exceeds 1.20. Coverage requires
+at least half the triangles on sheets or one fifth on complex parts.
+Preserving large faces can increase local stretch. `validate` reports mesh
+characteristics without reconstructing the solver path.
 
 ## Limits
 

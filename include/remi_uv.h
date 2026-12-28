@@ -50,6 +50,9 @@ struct Atlas {
     std::vector<Edge> seams;
     std::string classification;
     Stats stats;
+    // Inferred geometric regions before UV subdivision. Empty on other
+    // paths. Zero denotes the unclassified part of the surface.
+    std::vector<Id> part_ids;
 };
 Atlas unwrap(const Mesh &mesh, const Options &options = {});
 Atlas validate(const Mesh &mesh, const std::vector<Corners> &uvs, int resolution = 2048, double gap = 0,

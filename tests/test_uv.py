@@ -29,6 +29,26 @@ def blanket(n):
     return xyz, tri, np.arange(len(tri)) // 2, len(t)
 
 
+def joined_lobes(n=64):
+    # Closed surface of revolution. The two rounded ends meet at a neck.
+    a = np.arange(n) * (2*np.pi/n)
+    count = n + 1
+    x = np.linspace(-1.9, 1.9, count)
+    r = np.sqrt(1 - (np.abs(x)-.93)**2)
+    p = np.stack((np.broadcast_to(x[:, None], (count, n)), r[:, None]*np.cos(a),
+                  r[:, None]*np.sin(a)), axis=-1).reshape(-1, 3)
+    p = np.vstack((p, [-1.93, 0, 0], [1.93, 0, 0]))
+    ring = np.arange(count*n).reshape(count, n)
+    right = np.roll(ring, -1, axis=1)
+    i, j = ring[:-1], right[:-1]
+    wall = np.stack((i, j, j+n, i, j+n, i+n), axis=-1).reshape(-1, 3)
+    caps = np.vstack((np.stack((right[0], ring[0], np.full(n, len(p)-2)), axis=1),
+                      np.stack((ring[-1], right[-1], np.full(n, len(p)-1)), axis=1)))
+    tri = np.vstack((wall, caps))
+    poly = np.r_[np.arange(len(wall))//2, len(wall)//2+np.arange(len(caps))]
+    return p, tri, poly
+
+
 class UVTests(unittest.TestCase):
     def setUp(self):
         self.p = np.array([[0,0,0], [1,0,0], [1,1,0], [0,1,0]], np.float32)
@@ -137,6 +157,44 @@ class UVTests(unittest.TestCase):
             remi_uv.unwrap(p, t, polygons=polys, cuts=np.array([[0, n+1]]))
         hard = remi_uv.unwrap(p, t, profile='HARD_SURFACE')
         self.assertNotEqual(hard['classification'], 'SHEET')
+
+    def test_part_join(self):
+        p, t, polys = joined_lobes()
+        neck = np.where(p[:, 0] == 0)[0]
+        ring = {tuple(sorted(pair)) for pair in zip(neck, np.roll(neck, 1))}
+        rotation, _ = np.linalg.qr([[.2, .6, .4], [.8, -.4, .1], [.3, .3, -1.]])
+        for scale in [1., 1e-4, 1e4]:
+            xyz = p if scale == 1 else (p @ rotation) * scale
+            out = remi_uv.unwrap(xyz, t, polygons=polys, profile='NORMAL_BAKE')
+            self.assertEqual(out['classification'], 'PARTS')
+            ids = out['part_ids']
+            self.assertEqual(len(ids), len(t))
+            left, right = (np.unique(ids[(p[t, 0].mean(axis=1)*s) > .3]) for s in (-1, 1))
+            self.assertFalse(set(left[left > 0]) & set(right[right > 0]))
+            self.assertTrue(np.any(left) and np.any(right))
+            seams = set(map(tuple, out['seams']))
+            self.assertGreaterEqual(len(seams & ring), .95*len(ring))
+            self.assertLess(out['stats']['chart_count'], 16)
+            self.assertTrue(remi_uv.validate(xyz, t, out['uvs'], gap=4)['stats']['valid'])
+            np.testing.assert_array_equal(out['chart_ids'][0:-128:2], out['chart_ids'][1:-128:2])
+
+    def test_part_constraints(self):
+        p, t, polys = joined_lobes()
+        first = remi_uv.unwrap(p, t, polygons=polys, threads=1)
+        again = remi_uv.unwrap(p, t, polygons=polys, threads=4)
+        for key in ('part_ids', 'chart_ids', 'seams', 'uvs'):
+            np.testing.assert_array_equal(first[key], again[key])
+        # A circumferential artist cut away from the inferred neck.
+        ring = np.where(p[:, 0] == p[64*12, 0])[0]
+        cut = np.stack((ring, np.roll(ring, 1)), axis=-1)
+        materials = (p[t, 0].mean(axis=1) < p[ring[0], 0]).astype(np.int32)
+        for kwargs in (dict(cuts=cut), dict(materials=materials)):
+            out = remi_uv.unwrap(p, t, polygons=polys, **kwargs)
+            self.assertTrue(out['stats']['valid'])
+            self.assertTrue(set(map(tuple, np.sort(cut, axis=1))).issubset(set(map(tuple, out['seams']))))
+        strict = remi_uv.unwrap(p, t, profile='HARD_SURFACE')
+        self.assertNotIn('part_ids', strict)
+        self.assertNotIn('part_ids', remi_uv.validate(p, t, first['uvs']))
 
     def test_curved_100k_mesh(self):
         p, t, polys = surface(322)

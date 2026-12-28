@@ -221,13 +221,13 @@ Atlas unwrap(const Mesh &m, const Options &o) {
     Atlas out;
     auto profile = preset(o.profile);
     try {
-        auto panels = sheets(topo, o, profile);
+        Atlas result;
+        auto panels = surface_charts(topo, o, profile, result.part_ids);
         if (!panels.empty()) {
-            Atlas result;
             result.uvs = pack(panels, o);
             result.stats = measure(topo, result, o.resolution, o.gap, 4096);
             if (result.stats.valid && result.stats.p95 <= 1.20) {
-                result.classification = "SHEET";
+                result.classification = result.part_ids.empty() ? "SHEET" : "PARTS";
                 return result;
             }
         }

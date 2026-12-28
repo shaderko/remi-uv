@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "remi-uv"
 description = "Seam-aware CPU UV atlasing for polygon meshes"
-version = "0.2.0"
+version = "0.3.0"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]

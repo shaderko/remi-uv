@@ -108,7 +108,10 @@ inline bool overlap(const std::array<Point, 3> &a, const std::array<Point, 3> &b
                 bmin = std::min(bmin, bv);
                 bmax = std::max(bmax, bv);
             }
-            if (std::min(amax, bmax) - std::max(amin, bmin) <= 1.0e-12)
+            // The solver checks charts in object units, before packing.
+            // Avoid reporting roundoff on a shared edge as an intersection.
+            double eps = 1.e-12 * std::max({std::abs(amin), std::abs(amax), std::abs(bmin), std::abs(bmax)});
+            if (std::min(amax, bmax) - std::max(amin, bmin) <= eps)
                 return false;
         }
     return true;

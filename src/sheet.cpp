@@ -148,7 +148,7 @@ std::vector<Island> panels(const Topology &topo) {
 // Trimming may disconnect a tip. Pack just the largest connected piece as
 // one island and let the ordinary chart solver place the rest independently.
 Island largest_piece(const Topology &topo, const Island &panel, std::vector<Id> &labels,
-                     std::vector<Id> &index) {
+                     std::vector<Id> &index, bool segmented) {
     for (Id j = 0; j < panel.faces.size(); ++j) {
         labels[panel.faces[j]] = 0;
         index[panel.faces[j]] = j;
@@ -172,7 +172,7 @@ Island largest_piece(const Topology &topo, const Island &panel, std::vector<Id> 
         best.uv.push_back(c);
         area += .5 * cross(c[1] - c[0], c[2] - c[0]);
     }
-    if (best.area < .9 * panel.area || !(area > 0.))
+    if (best.area < (segmented ? .82 : .9) * panel.area || !(area > 0.))
         return {};
     double scale = std::sqrt(best.area / area);
     for (auto &c : best.uv)
@@ -182,7 +182,8 @@ Island largest_piece(const Topology &topo, const Island &panel, std::vector<Id> 
 }
 } // namespace
 
-std::vector<Island> sheets(const Topology &topo, const Options &o, Profile profile) {
+std::vector<Island> surface_charts(const Topology &topo, const Options &o, Profile profile,
+                                   std::vector<Id> &part_ids) {
     const auto &m = topo.m;
     Id n = m.triangles.size();
     // Keep explicit cut graphs and strict crease profiles on the general path.
@@ -190,22 +191,28 @@ std::vector<Island> sheets(const Topology &topo, const Options &o, Profile profi
         *std::min_element(topo.area.begin(), topo.area.end()) <= 0)
         return {};
     auto parts = panels(topo);
+    size_t proposed = 0;
+    for (const auto &p : parts)
+        proposed += p.faces.size();
+    if (proposed < n / 2)
+        parts = find_parts(topo, part_ids);
+    bool segmented = !part_ids.empty();
     if (parts.empty())
         return {};
-    solve_sheets(topo, profile, o.threads, parts);
+    solve_sheets(topo, profile, o.threads, parts, segmented);
     std::vector<Island> out;
     std::vector<Id> owner(n, none), index(n);
     size_t kept = 0;
     for (auto &part : parts) {
         if (part.faces.empty())
             continue;
-        auto best = largest_piece(topo, part, owner, index);
+        auto best = largest_piece(topo, part, owner, index, segmented);
         if (best.faces.empty())
             continue;
         kept += best.faces.size();
         out.push_back(std::move(best));
     }
-    if (kept < n / 2)
+    if (kept < (segmented ? n / 5 : n / 2))
         return {};
     for (Id i = 0; i < out.size(); ++i)
         for (Id f : out[i].faces)

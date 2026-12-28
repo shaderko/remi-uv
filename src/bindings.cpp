@@ -93,6 +93,8 @@ static py::dict describe(const Atlas &out, bool with_uvs) {
     result["seams"] = pairs(out.seams);
     result["chart_ids"] = py::array_t<Id>(out.chart_ids.size(), out.chart_ids.data());
     result["overlaps"] = pairs(s.overlaps);
+    if (!out.part_ids.empty())
+        result["part_ids"] = py::array_t<Id>(out.part_ids.size(), out.part_ids.data());
     if (with_uvs)
         result["uvs"] = coords(out.uvs);
     return result;
@@ -100,7 +102,7 @@ static py::dict describe(const Atlas &out, bool with_uvs) {
 PYBIND11_MODULE(remi_uv, module) {
     using namespace pybind11::literals;
     module.doc() = "Seam-aware native UV atlasing";
-    module.attr("__version__") = "0.2.0";
+    module.attr("__version__") = "0.3.0";
     module.def(
         "unwrap",
         [](const Values &p, const Indices &t, py::object faces, py::object materials, py::object cuts,

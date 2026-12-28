@@ -1,0 +1,14 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=3.0", "cmeel-eigen==3.4.1"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "remi-uv"
+description = "Seam-aware CPU UV atlasing for polygon meshes"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[tool.scikit-build]
+wheel.packages = []

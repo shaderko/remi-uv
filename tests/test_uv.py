@@ -15,6 +15,20 @@ def surface(n):
     return p, t, np.arange(len(t), dtype=np.uint32) // 2
 
 
+def blanket(n):
+    # A rippled, closed sheet with a narrow raised edge and quad polygons.
+    p, t, _ = surface(n)
+    p[:, 0] *= 1.8
+    p[:, 2] *= .45
+    ring = np.arange(n*n, dtype=np.int32).reshape(n, n)
+    border = np.r_[ring[0, :-1], ring[:-1, -1], ring[-1, :0:-1], ring[:0:-1, 0]]
+    j = np.roll(border, -1)
+    wall = np.stack((border, border+len(p), j+len(p), border, j+len(p), j), axis=-1)
+    tri = np.vstack((t, t[:, ::-1]+len(p), wall.reshape(-1, 3)))
+    xyz = np.vstack((p, p-[0., 0., .045]))
+    return xyz, tri, np.arange(len(tri)) // 2, len(t)
+
+
 class UVTests(unittest.TestCase):
     def setUp(self):
         self.p = np.array([[0,0,0], [1,0,0], [1,1,0], [0,1,0]], np.float32)
@@ -74,6 +88,56 @@ class UVTests(unittest.TestCase):
         for field in ('seams','uvs','chart_ids'):
             np.testing.assert_array_equal(a[field], b[field])
 
+    def test_curved_closed_sheet(self):
+        p, t, polys, count = blanket(48)
+        rotation, _ = np.linalg.qr([[.2, .6, .4], [.8, -.4, .1], [.3, .3, -1.]])
+        for scale in (1e-4, 10.):
+            xyz = (p @ rotation + [1., 2., 3.]) * scale
+            out = remi_uv.unwrap(xyz, t, polygons=polys, profile='NORMAL_BAKE')
+            self.assertEqual(out['classification'], 'SHEET')
+            ids = out['chart_ids']
+            self.assertEqual(len(np.unique(ids[:count])), 1)
+            self.assertEqual(len(np.unique(ids[count:2*count])), 1)
+            self.assertNotEqual(ids[0], ids[count])
+            np.testing.assert_array_equal(ids[::2], ids[1::2])
+            self.assertGreater(out['stats']['packing_occupancy'], .65)
+            self.assertLess(out['stats']['conformal_p95'], 1.05)
+            self.assertTrue(remi_uv.validate(xyz, t, out['uvs'], gap=4)['stats']['valid'])
+
+    def test_nested_shells(self):
+        p, t, polys, count = blanket(40)
+        # Disjoint layers can project onto exactly the same footprint.
+        positions = np.vstack((p, p + [0., 0., .06]))
+        tris = np.vstack((t, t+len(p)))
+        polygons = np.r_[polys, polys+polys.max()+1]
+        out = remi_uv.unwrap(positions, tris, polygons=polygons)
+        ids = out['chart_ids']
+        panels = [np.unique(ids[i:i+count]) for i in (0, count, len(t), len(t)+count)]
+        self.assertEqual([len(a) for a in panels], [1]*4)
+        self.assertEqual(len(np.unique(np.concatenate(panels))), 4)
+        self.assertTrue(out['stats']['valid'])
+        self.assertTrue(out['stats']['overlap_pairs_complete'])
+        self.assertGreaterEqual(out['stats']['minimum_gap_px'], 3.999)
+
+    def test_sheet_constraints(self):
+        n = 41
+        p, t, polys = surface(n)
+        materials = (p[t, 0].mean(axis=1) > .5).astype(np.int32)
+        row = np.arange(n-1) * n + n//2
+        cuts = np.stack((row, row+n), axis=-1)
+        for kw in (dict(materials=materials), dict(cuts=cuts)):
+            out = remi_uv.unwrap(p, t, polygons=polys, **kw)
+            seams = set(map(tuple, out['seams']))
+            self.assertTrue(set(map(tuple, cuts)).issubset(seams))
+            self.assertTrue(out['stats']['valid'])
+            np.testing.assert_array_equal(out['chart_ids'][::2], out['chart_ids'][1::2])
+        with self.assertRaises(ValueError):
+            remi_uv.unwrap(p, t, polygons=polys, materials=np.arange(len(t)))
+        with self.assertRaises(ValueError):
+            remi_uv.unwrap(p, t, polygons=polys, cuts=np.array([[0, n+1]]))
+        hard = remi_uv.unwrap(p, t, profile='HARD_SURFACE')
+        self.assertNotEqual(hard['classification'], 'SHEET')
+
     def test_curved_100k_mesh(self):
         p, t, polys = surface(322)
         start = time.perf_counter()
@@ -82,7 +146,8 @@ class UVTests(unittest.TestCase):
         stats = remi_uv.validate(p, t, out['uvs'], polygons=polys, resolution=2048, gap=4)['stats']
         self.assertTrue(stats['valid'])
         self.assertEqual(stats['overlap_pairs'], 0)
-        self.assertLess(stats['chart_count'], 100)
+        self.assertEqual(out['classification'], 'SHEET')
+        self.assertEqual(stats['chart_count'], 1)
         self.assertLess(stats['conformal_p95'], 1.2)
         self.assertGreater(stats['packing_occupancy'], .4)
         np.testing.assert_array_equal(out['chart_ids'][::2], out['chart_ids'][1::2])

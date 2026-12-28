@@ -59,6 +59,9 @@ struct Island {
     std::vector<Corners> uv;
     double area = 0;
 };
+std::vector<Island> sheets(const Topology &, const Options &, Profile);
+void solve_sheets(const Topology &, Profile, int threads, std::vector<Island> &);
+void attach(const Topology &, Profile, std::vector<Island> &);
 std::vector<Island> flatten(const Topology &, const Groups &, int threads);
 std::vector<Corners> pack(std::vector<Island> &, const Options &);
 Stats measure(const Topology &, Atlas &, int resolution, double gap, Id limit);

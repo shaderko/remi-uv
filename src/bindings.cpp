@@ -100,7 +100,7 @@ static py::dict describe(const Atlas &out, bool with_uvs) {
 PYBIND11_MODULE(remi_uv, module) {
     using namespace pybind11::literals;
     module.doc() = "Seam-aware native UV atlasing";
-    module.attr("__version__") = "0.1.0";
+    module.attr("__version__") = "0.2.0";
     module.def(
         "unwrap",
         [](const Values &p, const Indices &t, py::object faces, py::object materials, py::object cuts,

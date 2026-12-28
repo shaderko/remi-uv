@@ -60,21 +60,34 @@ Link `remi_uv_core` and include [remi_uv.h](include/remi_uv.h). Call
 
 ## How the atlas is built
 
-1. Merge connected face groups in deterministic rounds. Scores account for
+1. Look for large, thin connected shells using an area-weighted normal
+   tensor and thickness. Smooth the facing direction along mesh edges.
+   Shorten the dividing seam and favor bends over flat areas. Fit each
+   broad side as one conformal map with weak anchors to its projection.
+   Send folded or overlapping polygons back to the general solver.
+2. Merge remaining face groups in deterministic rounds. Scores account for
    normal change, concavity, shared boundary length and compactness.
    The merge tree provides connected fallback cuts.
-2. Project flat regions and solve least-squares conformal maps for curved
+3. Project flat regions and solve least-squares conformal maps for curved
    patches in parallel. Split invalid or heavily distorted patches. Retry
    adjacent chart unions, shorten jagged cuts and unfold small remnants.
-3. Orient each island using its convex hull. Pack conservative vertical
+4. Orient each island using its convex hull. Pack conservative vertical
    silhouettes, reuse interior gaps and search for a common texel scale.
-4. Check the actual float32 output using bounding volume hierarchies,
+5. Check the actual float32 output using bounding volume hierarchies,
    triangle separation tests and edge-to-edge distances.
 
 The grouping design takes inspiration from [D-Charts](https://www.cs.ubc.ca/labs/imager/tr/2005/Vlad_DCharts/).
 The sparse conformal solver follows the energy in
 [Least Squares Conformal Maps for Automatic Texture Atlas Generation](https://brunolevy.github.io/papers/LSCM_SIGGRAPH_2002.pdf).
 The segmentation and packing heuristics here are specific to remi-uv.
+
+A successful whole-sheet fit reports `classification="SHEET"` from
+`unwrap`. This is a geometric heuristic. Sharp profiles (`HARD_SURFACE`,
+`LIGHTMAP`), explicit cuts and irregular topology use the general solver.
+If the patches cover less than half the triangles, the packed atlas fails
+validation, or the 95th percentile stretch exceeds 1.20, the library retries
+with regular grouping. Preserving large faces can increase local stretch.
+`validate` reports mesh characteristics without reconstructing the solver path.
 
 ## Limits
 

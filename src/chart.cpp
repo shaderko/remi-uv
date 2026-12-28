@@ -219,6 +219,21 @@ Atlas unwrap(const Mesh &m, const Options &o) {
         throw std::invalid_argument("Invalid UV resolution, gap or thread count");
     Topology topo(m);
     Atlas out;
+    auto profile = preset(o.profile);
+    try {
+        auto panels = sheets(topo, o, profile);
+        if (!panels.empty()) {
+            Atlas result;
+            result.uvs = pack(panels, o);
+            result.stats = measure(topo, result, o.resolution, o.gap, 4096);
+            if (result.stats.valid && result.stats.p95 <= 1.20) {
+                result.classification = "SHEET";
+                return result;
+            }
+        }
+    } catch (const std::runtime_error &) {
+        // Retry with general grouping when whole sheets cannot be packed.
+    }
     double best = -INFINITY;
     const Id attempts = m.triangles.size() < 600 ? 6 : m.triangles.size() < 3000 ? 2 : 1;
     for (Id variant = 0; variant < attempts; ++variant) {

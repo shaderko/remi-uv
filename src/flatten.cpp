@@ -3,6 +3,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <unordered_set>
 
 namespace remi_uv {
 namespace {
@@ -14,9 +15,10 @@ struct Local {
     std::vector<int> boundary;
 };
 
-// Two fixed boundary points remove similarity freedom. Assemble LSCM's
-// Cauchy-Riemann energy as the cotangent form minus twice signed area.
-bool solve(Local &chart) {
+// Two fixed boundary points remove similarity freedom on free charts.
+// For broad sheets, use soft constraints to the whole projection instead.
+// This prevents the fit drifting or shrinking around a hole or narrow neck.
+bool solve(Local &chart, bool sheet = false) {
     if (chart.boundary.size() < 2 || chart.xyz.size() > size_t(INT32_MAX / 2))
         return false;
     const auto &xyz = chart.xyz;
@@ -32,9 +34,13 @@ bool solve(Local &chart) {
         }
         return result;
     };
-    int a = farthest(chart.boundary.front()), b = farthest(a);
-    if (a == b)
-        return false;
+    int a = -1, b = -1;
+    if (!sheet) {
+        a = farthest(chart.boundary.front());
+        b = farthest(a);
+        if (a == b)
+            return false;
+    }
     int n = int(xyz.size());
     std::vector<Eigen::Triplet<double>> entries;
     entries.reserve(18 * chart.tris.size());
@@ -50,10 +56,21 @@ bool solve(Local &chart) {
         if (i >= j)
             entries.emplace_back(i, j, val);
     };
-    for (int pin : {a, b})
-        for (int d : {0, 1})
-            entries.emplace_back(2 * pin + d, 2 * pin + d, 1.);
-    rhs[2 * b] = 1.;
+    if (sheet) {
+        constexpr double weight = 5e-5;
+        for (int i = 0; i < n; ++i) {
+            entries.emplace_back(2 * i, 2 * i, weight);
+            entries.emplace_back(2 * i + 1, 2 * i + 1, weight);
+            rhs[2 * i] = weight * chart.uv[i].x;
+            rhs[2 * i + 1] = weight * chart.uv[i].y;
+        }
+    } else {
+        for (int pin : {a, b})
+            for (int d : {0, 1})
+                entries.emplace_back(2 * pin + d, 2 * pin + d, 1.);
+        rhs[2 * b] = 1.;
+    }
+    // Cauchy-Riemann energy as the cotangent form minus twice signed area.
     for (auto t : chart.tris) {
         auto area = norm(cross(xyz[t[1]] - xyz[t[0]], xyz[t[2]] - xyz[t[0]]));
         if (!(area > 0.))
@@ -119,6 +136,50 @@ bool accept(Island &island, const Local &local, const Topology &topo, double lim
     return !intersecting(island.uv, pairs, 1);
 }
 
+// Do not split a whole panel just because a small curl folded back on
+// itself. Return entire problematic polygons to the general chart solver.
+bool trim_sheet(const Topology &topo, Profile profile, const Local &local, Island &island) {
+    const auto &m = topo.m;
+    std::unordered_set<Id> rejected;
+    std::vector<Corners> coords;
+    std::vector<Id> faces;
+    std::vector<double> cost;
+    for (size_t i = 0; i < local.tris.size(); ++i) {
+        auto t = local.tris[i];
+        Id f = island.faces[i];
+        Corners c{local.uv[t[0]], local.uv[t[1]], local.uv[t[2]]};
+        double ratio = cross(c[1] - c[0], c[2] - c[0]) / (2 * topo.area[f]);
+        double stretch = distortion(m, f, c);
+        if (!(ratio >= .08 && ratio <= 10. && stretch <= 1.8 * profile.stretch)) {
+            rejected.insert(polygon(m, f));
+            continue;
+        }
+        coords.push_back(c);
+        faces.push_back(f);
+        cost.push_back(std::max(ratio, 1. / ratio) * stretch);
+    }
+    std::vector<Edge> pairs;
+    intersecting(coords, pairs, 4096);
+    if (pairs.size() == 4096)
+        return false;
+    for (auto [i, j] : pairs) {
+        Id a = polygon(m, faces[i]), b = polygon(m, faces[j]);
+        if (!rejected.count(a) && !rejected.count(b))
+            rejected.insert(cost[i] > cost[j] ? a : b);
+    }
+    double original = island.area;
+    island = {};
+    for (size_t i = 0; i < faces.size(); ++i) {
+        Id f = faces[i];
+        if (rejected.count(polygon(m, f)))
+            continue;
+        island.faces.push_back(f);
+        island.uv.push_back(coords[i]);
+        island.area += topo.area[f];
+    }
+    return island.area >= .90 * original;
+}
+
 struct Worker {
     const Topology &topo;
     const Groups &g;
@@ -128,7 +189,7 @@ struct Worker {
         : topo(t), g(groups), index(t.m.positions.size(), -1), member(t.m.triangles.size(), none) {}
 
     Id stamp = 0;
-    bool flatten_faces(Island &island, Position sum) {
+    bool flatten_faces(Island &island, Position sum, bool sheet = false) {
         Id root = stamp++;
         for (Id t : island.faces)
             member[t] = root;
@@ -161,6 +222,11 @@ struct Worker {
         for (Position p : local.xyz) {
             auto rel = p - local.xyz[0];
             local.uv.push_back({dot(rel, u), dot(rel, v)});
+        }
+        if (sheet) {
+            if (norm(sum) < .999999 * island.area && !solve(local, true))
+                return false;
+            return trim_sheet(topo, g.profile, local, island);
         }
         // Exactly planar regions need no linear system. A projection is
         // also useful if an ill-conditioned solve folds a boundary.
@@ -456,8 +522,8 @@ static void smooth(const Topology &topo, const Groups &groups, std::vector<Islan
 // Some scans have very small patches separated by folds or handles. Try
 // unfolding each across one common edge, keeping all other cuts open.
 // A similarity fit preserves angles. Reject scale changes and collisions.
-static void attach(const Topology &topo, const Groups &g, std::vector<Island> &islands) {
-    if (islands.size() < 16 || g.profile.sharp < 45.)
+void attach(const Topology &topo, Profile profile, std::vector<Island> &islands) {
+    if (islands.size() < 16 || profile.sharp < 45.)
         return;
     const auto &m = topo.m;
     std::vector<Edge> cuts = m.cuts;
@@ -570,6 +636,18 @@ static void attach(const Topology &topo, const Groups &g, std::vector<Island> &i
                   islands.end());
 }
 
+void solve_sheets(const Topology &topo, Profile profile, int threads, std::vector<Island> &parts) {
+    Groups g;
+    g.profile = profile;
+    parallel(topo, g, threads, parts.size(), [&](Worker &worker, size_t i) {
+        Position sum{};
+        for (Id f : parts[i].faces)
+            sum = sum + topo.normals[f] * topo.area[f];
+        if (!worker.flatten_faces(parts[i], sum, true))
+            parts[i] = {};
+    });
+}
+
 std::vector<Island> flatten(const Topology &topo, const Groups &g, int threads) {
     auto roots = g.roots;
     std::stable_sort(roots.begin(), roots.end(),
@@ -583,7 +661,7 @@ std::vector<Island> flatten(const Topology &topo, const Groups &g, int threads) 
             islands.push_back(std::move(i));
     stitch(topo, g, threads, islands);
     smooth(topo, g, islands);
-    attach(topo, g, islands);
+    attach(topo, g.profile, islands);
     return islands;
 }
 } // namespace remi_uv
